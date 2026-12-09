@@ -1,0 +1,11 @@
+# Archivos temporales de sistema y editores
+.DS_Store
+Thumbs.db
+*~
+*.swp
+
+# Compilacion Arduino
+build/
+*.hex
+*.elf
+*.bin
