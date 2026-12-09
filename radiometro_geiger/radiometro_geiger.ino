@@ -1,24 +1,23 @@
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 
-// Pines de conexion
-const uint8_t PIN_GEIGER = 2;   // Salida de pulsos del modulo (interrupcion D2)
-const uint8_t PIN_BUZZER = 8;   // Zumbador activo opcional
+const int pinGeiger = 2;   // Salida de pulsos del modulo (interrupcion en D2)
+const int pinBuzzer = 8;   // Zumbador activo opcional
 
 // Factor de conversion aproximado para tubo M4011 / J305 (~151 CPM = 1 uSv/h)
-const float FACTOR_CPM = 151.0;
+const float factorCPM = 151.0;
 
-// Ventana movil de 60 segundos dividida en 6 bloques de 10 segundos
-const unsigned long PERIODO_MUESTRA = 10000;
-const uint8_t NUM_BLOQUES = 6;
+// Guardamos 6 tramos de 10 segundos para calcular la media movil de 1 minuto
+const unsigned long tiempoTramo = 10000;
+const int numTramos = 6;
 
-// Si la pantalla no muestra texto, probar la direccion 0x3F
+// Si la pantalla se enciende pero no se ve texto, prueba con 0x3F
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 
 volatile unsigned long pulsos = 0;
-unsigned long bloques[NUM_BLOQUES] = {0};
-uint8_t indiceBloque = 0;
-unsigned long ultimaMedida = 0;
+unsigned long tramos[numTramos] = {0};
+int indice = 0;
+unsigned long ultimaLectura = 0;
 
 void contarPulso() {
   pulsos++;
@@ -27,11 +26,12 @@ void contarPulso() {
 void setup() {
   Serial.begin(9600);
 
-  pinMode(PIN_GEIGER, INPUT_PULLUP);
-  pinMode(PIN_BUZZER, OUTPUT);
-  digitalWrite(PIN_BUZZER, LOW);
+  // Cambiar a INPUT si tu modulo ya incluye resistencia pull-up
+  pinMode(pinGeiger, INPUT_PULLUP);
+  pinMode(pinBuzzer, OUTPUT);
+  digitalWrite(pinBuzzer, LOW);
 
-  attachInterrupt(digitalPinToInterrupt(PIN_GEIGER), contarPulso, FALLING);
+  attachInterrupt(digitalPinToInterrupt(pinGeiger), contarPulso, FALLING);
 
   lcd.init();
   lcd.backlight();
@@ -46,43 +46,41 @@ void setup() {
   delay(1000);
   lcd.clear();
 
-  ultimaMedida = millis();
+  ultimaLectura = millis();
 }
 
 void loop() {
   unsigned long ahora = millis();
 
-  if (ahora - ultimaMedida >= PERIODO_MUESTRA) {
-    ultimaMedida = ahora;
+  if (ahora - ultimaLectura >= tiempoTramo) {
+    ultimaLectura = ahora;
 
-    // Lectura segura del contador compartido con la interrupcion
+    // Copiamos los pulsos y reiniciamos el contador sin perder interrupciones
     noInterrupts();
-    unsigned long cuentaActual = pulsos;
+    unsigned long cuenta = pulsos;
     pulsos = 0;
     interrupts();
 
-    bloques[indiceBloque] = cuentaActual;
-    indiceBloque = (indiceBloque + 1) % NUM_BLOQUES;
+    tramos[indice] = cuenta;
+    indice = (indice + 1) % numTramos;
 
     unsigned long cpm = 0;
-    for (uint8_t i = 0; i < NUM_BLOQUES; i++) {
-      cpm += bloques[i];
+    for (int i = 0; i < numTramos; i++) {
+      cpm += tramos[i];
     }
 
-    float usvh = (float)cpm / FACTOR_CPM;
+    float usvh = cpm / factorCPM;
 
-    // Envio de datos al Monitor Serie
     Serial.print("CPM: ");
     Serial.print(cpm);
     Serial.print(" | Radiacion: ");
     Serial.print(usvh, 3);
     Serial.println(" uSv/h");
 
-    // Actualizacion de la pantalla LCD 16x2
-    char linea[17];
     lcd.setCursor(0, 0);
-    snprintf(linea, sizeof(linea), "CPM: %-5lu      ", cpm);
-    lcd.print(linea);
+    lcd.print("CPM: ");
+    lcd.print(cpm);
+    lcd.print("       ");
 
     lcd.setCursor(0, 1);
     if (usvh < 0.30) {
@@ -91,9 +89,9 @@ void loop() {
       lcd.print("Nivel: Elevado  ");
     } else {
       lcd.print("Nivel: ALERTA   ");
-      digitalWrite(PIN_BUZZER, HIGH);
+      digitalWrite(pinBuzzer, HIGH);
       delay(100);
-      digitalWrite(PIN_BUZZER, LOW);
+      digitalWrite(pinBuzzer, LOW);
     }
   }
 }
